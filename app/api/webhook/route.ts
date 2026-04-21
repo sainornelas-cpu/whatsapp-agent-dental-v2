@@ -22,6 +22,33 @@ const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY,
 })
 
+/**
+ * Guarda log del webhook en la base de datos para diagnóstico
+ */
+async function logWebhookEvent(params: {
+  phone_number: string
+  message_text: string
+  intent?: string
+  ai_response?: string
+  whatsapp_response_status?: number
+  whatsapp_response_body?: string
+  error_message?: string
+}) {
+  try {
+    await supabaseServer.from('webhook_logs').insert({
+      phone_number: params.phone_number,
+      message_text: params.message_text,
+      intent: params.intent || undefined,
+      ai_response: params.ai_response?.substring(0, 1000),
+      whatsapp_response_status: params.whatsapp_response_status,
+      whatsapp_response_body: params.whatsapp_response_body?.substring(0, 500),
+      error_message: params.error_message?.substring(0, 500),
+    })
+  } catch (error) {
+    console.error('Error saving webhook log:', error)
+  }
+}
+
 // Load agent prompt from file
 function getAgentPrompt(): string {
   try {
@@ -226,6 +253,17 @@ export async function POST(request: NextRequest) {
 
       const responseText = await response.text()
 
+      // Guardar log del evento
+      await logWebhookEvent({
+        phone_number: phoneNumber,
+        message_text: messageText,
+        intent: intent,
+        ai_response: aiResponse,
+        whatsapp_response_status: response.status,
+        whatsapp_response_body: responseText,
+        error_message: !response.ok ? `Error ${response.status}: ${responseText}` : undefined,
+      })
+
       if (!response.ok) {
         console.error('❌ WhatsApp API error:', response.status, responseText)
       } else {
@@ -235,6 +273,15 @@ export async function POST(request: NextRequest) {
     } catch (error) {
       console.error('❌ Exception sending to WhatsApp:', error)
       console.error('❌ Error stack:', error instanceof Error ? error.stack : 'No stack')
+
+      // Guardar log del error
+      await logWebhookEvent({
+        phone_number: phoneNumber,
+        message_text: messageText,
+        intent: intent,
+        ai_response: aiResponse,
+        error_message: error instanceof Error ? error.message : String(error),
+      })
     }
 
     return new NextResponse('OK', { status: 200 })
