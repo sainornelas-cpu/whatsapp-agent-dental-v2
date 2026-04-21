@@ -128,7 +128,6 @@ export async function POST(request: NextRequest) {
       if (convError) {
         console.error('❌ Error getting/creating conversation:', convError)
       } else {
-        // La RPC retorna el UUID directamente, no un objeto
         conversationId = convData as string
         console.log(`✅ Conversation ID: ${conversationId}`)
       }
@@ -231,17 +230,28 @@ export async function POST(request: NextRequest) {
     console.log(`📱 Phone Number: ${phoneNumber}`)
     console.log(`💬 Response length: ${aiResponse.length} chars`)
 
+    // Validar que no exceda el límite de caracteres de WhatsApp
+    const MAX_WHATSAPP_CHARS = 4096
+    const responseToSend = aiResponse.length > MAX_WHATSAPP_CHARS
+      ? aiResponse.substring(0, MAX_WHATSAPP_CHARS) + '\n\n...(mensaje muy largo, restante truncado)'
+      : aiResponse
+
+    const whatsappUrl = `https://graph.facebook.com/v18.0/${process.env.WHATSAPP_PHONE_NUMBER_ID}/messages`
+
+    const requestBody = {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: phoneNumber,
+      type: 'text',
+      text: {
+        preview_url: false,
+        body: responseToSend,
+      },
+    }
+
+    console.log('📤 Request body:', JSON.stringify(requestBody, null, 2))
+
     try {
-      const whatsappUrl = `https://graph.facebook.com/v18.0/${process.env.WHATSAPP_PHONE_NUMBER_ID}/messages`
-
-      const requestBody = {
-        messaging_product: 'whatsapp',
-        to: phoneNumber,
-        text: { body: aiResponse },
-      }
-
-      console.log('📤 Request body:', JSON.stringify(requestBody, null, 2))
-
       const response = await fetch(whatsappUrl, {
         method: 'POST',
         headers: {
@@ -253,19 +263,22 @@ export async function POST(request: NextRequest) {
 
       const responseText = await response.text()
 
-      // Guardar log del evento
+      // Guardar log del evento con más detalles
       await logWebhookEvent({
         phone_number: phoneNumber,
         message_text: messageText,
         intent: intent,
-        ai_response: aiResponse,
+        ai_response: responseToSend,
         whatsapp_response_status: response.status,
         whatsapp_response_body: responseText,
         error_message: !response.ok ? `Error ${response.status}: ${responseText}` : undefined,
       })
 
       if (!response.ok) {
-        console.error('❌ WhatsApp API error:', response.status, responseText)
+        console.error('❌ WhatsApp API error details:')
+        console.error(`   Status: ${response.status}`)
+        console.error(`   Body: ${responseText}`)
+        console.error(`   Request: ${JSON.stringify(requestBody, null, 2)}`)
       } else {
         console.log('✅ Response sent to WhatsApp successfully')
         console.log('📊 Response:', responseText)
@@ -279,7 +292,7 @@ export async function POST(request: NextRequest) {
         phone_number: phoneNumber,
         message_text: messageText,
         intent: intent,
-        ai_response: aiResponse,
+        ai_response: responseToSend,
         error_message: error instanceof Error ? error.message : String(error),
       })
     }
