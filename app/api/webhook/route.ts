@@ -134,25 +134,50 @@ export async function POST(request: NextRequest) {
     }
 
     // Categorizar intención y generar respuesta
-    const { intent } = await categorizeIntent(messageText)
-    console.log(`🎯 Intent detected: ${intent}`)
+    let intent = 'unknown'
+    try {
+      const intentResult = await categorizeIntent(messageText)
+      intent = intentResult.intent || 'unknown'
+      console.log(`🎯 Intent detected: ${intent}`)
+    } catch (error) {
+      console.error('❌ Error categorizing intent:', error)
+      intent = 'unknown'
+    }
 
     let aiResponse = ''
 
     // PROCESAR SEGÚN INTENCIÓN
     if (intent === 'appointment') {
-      aiResponse = await handleAppointmentIntent(phoneNumber, messageText, conversationId)
+      console.log('📅 Processing appointment intent...')
+      try {
+        aiResponse = await handleAppointmentIntent(phoneNumber, messageText, conversationId)
+        console.log(`✅ Appointment response generated: ${aiResponse.substring(0, 100)}...`)
+      } catch (error) {
+        console.error('❌ Error handling appointment intent:', error)
+        aiResponse = 'Lo siento, hubo un error al procesar tu solicitud de cita. Por favor intenta más tarde.'
+      }
     } else {
       // Para otras intenciones, usar RAG
-      const { response, confidence, sources } = await generateRAGResponse(messageText)
-      console.log(`🤖 RAG Response (confidence: ${confidence}): ${response.substring(0, 100)}...`)
+      console.log('🔍 Processing with RAG...')
+      try {
+        const { response, confidence, sources } = await generateRAGResponse(messageText)
+        console.log(`🤖 RAG Response (confidence: ${confidence}): ${response.substring(0, 100)}...`)
 
-      aiResponse = response
+        aiResponse = response
 
-      // Si la confianza es baja, agregar referencia a humano
-      if (confidence < 0.5) {
-        aiResponse += '\n\n💡 Para más información específica, puedes llamar directamente al +52 551 234 5678.'
+        // Si la confianza es baja, agregar referencia a humano
+        if (confidence < 0.5) {
+          aiResponse += '\n\n💡 Para más información específica, puedes llamar directamente al +52 551 234 5678.'
+        }
+      } catch (error) {
+        console.error('❌ Error generating RAG response:', error)
+        aiResponse = 'Lo siento, hubo un error al procesar tu mensaje. Por favor intenta más tarde o contáctanos directamente.'
       }
+    }
+
+    if (!aiResponse || aiResponse.trim() === '') {
+      console.error('❌ Empty AI response generated!')
+      aiResponse = 'Lo siento, no pude generar una respuesta. Por favor intenta de nuevo.'
     }
 
     // Store AI response
@@ -175,8 +200,20 @@ export async function POST(request: NextRequest) {
     }
 
     // Send response back via WhatsApp Cloud API
+    console.log('📤 Sending response to WhatsApp...')
+    console.log(`📱 Phone Number: ${phoneNumber}`)
+    console.log(`💬 Response length: ${aiResponse.length} chars`)
+
     try {
       const whatsappUrl = `https://graph.facebook.com/v18.0/${process.env.WHATSAPP_PHONE_NUMBER_ID}/messages`
+
+      const requestBody = {
+        messaging_product: 'whatsapp',
+        to: phoneNumber,
+        text: { body: aiResponse },
+      }
+
+      console.log('📤 Request body:', JSON.stringify(requestBody, null, 2))
 
       const response = await fetch(whatsappUrl, {
         method: 'POST',
@@ -184,21 +221,20 @@ export async function POST(request: NextRequest) {
           'Authorization': `Bearer ${process.env.WHATSAPP_ACCESS_TOKEN}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          messaging_product: 'whatsapp',
-          to: phoneNumber,
-          text: { body: aiResponse },
-        }),
+        body: JSON.stringify(requestBody),
       })
 
+      const responseText = await response.text()
+
       if (!response.ok) {
-        const errorText = await response.text()
-        console.error('❌ WhatsApp API error:', response.status, errorText)
+        console.error('❌ WhatsApp API error:', response.status, responseText)
       } else {
-        console.log('✅ Response sent to WhatsApp')
+        console.log('✅ Response sent to WhatsApp successfully')
+        console.log('📊 Response:', responseText)
       }
     } catch (error) {
       console.error('❌ Exception sending to WhatsApp:', error)
+      console.error('❌ Error stack:', error instanceof Error ? error.stack : 'No stack')
     }
 
     return new NextResponse('OK', { status: 200 })
