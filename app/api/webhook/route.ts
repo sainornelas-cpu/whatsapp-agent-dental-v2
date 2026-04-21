@@ -93,7 +93,7 @@ export async function POST(request: NextRequest) {
     console.log(`📱 Message from ${phoneNumber}: ${messageText}`)
 
     // Get or create conversation
-    let conversation: Conversation | null = null
+    let conversationId: string | null = null
     try {
       const { data: convData, error: convError } = await supabaseServer
         .rpc('get_or_create_conversation', { phone_num: phoneNumber })
@@ -101,14 +101,15 @@ export async function POST(request: NextRequest) {
       if (convError) {
         console.error('❌ Error getting/creating conversation:', convError)
       } else {
-        conversation = convData
-        console.log(`✅ Conversation ID: ${conversation}`)
+        // La RPC retorna el UUID directamente, no un objeto
+        conversationId = convData as string
+        console.log(`✅ Conversation ID: ${conversationId}`)
       }
     } catch (error) {
       console.error('❌ Exception in get_or_create_conversation:', error)
     }
 
-    if (!conversation) {
+    if (!conversationId) {
       console.error('❌ Failed to get/create conversation')
       return new NextResponse('Error processing conversation', { status: 500 })
     }
@@ -118,7 +119,7 @@ export async function POST(request: NextRequest) {
       const { error: userMsgError } = await supabaseServer
         .from('messages')
         .insert({
-          conversation_id: conversation,
+          conversation_id: conversationId,
           role: 'user',
           content: messageText,
         })
@@ -140,7 +141,7 @@ export async function POST(request: NextRequest) {
 
     // PROCESAR SEGÚN INTENCIÓN
     if (intent === 'appointment') {
-      aiResponse = await handleAppointmentIntent(phoneNumber, messageText, conversation.id)
+      aiResponse = await handleAppointmentIntent(phoneNumber, messageText, conversationId)
     } else {
       // Para otras intenciones, usar RAG
       const { response, confidence, sources } = await generateRAGResponse(messageText)
@@ -159,7 +160,7 @@ export async function POST(request: NextRequest) {
       const { error: aiMsgError } = await supabaseServer
         .from('messages')
         .insert({
-          conversation_id: conversation,
+          conversation_id: conversationId,
           role: 'assistant',
           content: aiResponse,
         })
